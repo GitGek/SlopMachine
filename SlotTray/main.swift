@@ -8,7 +8,7 @@ class PopupWindow: NSWindow {
     var webView: WKWebView!
     var dismissTimer: Timer?
 
-    convenience init(url: String, isVideo: Bool = false, autoDismiss: TimeInterval = 0) {
+    convenience init(url: String, isVideo: Bool = false, autoDismiss: TimeInterval = 0, muted: Bool = true) {
         let closeBarHeight: CGFloat = isVideo ? 26 : 0
         let contentSize: NSSize = isVideo ? NSSize(width: 360, height: 640) : NSSize(width: 300, height: 300)
         let totalSize = NSSize(width: contentSize.width, height: contentSize.height + closeBarHeight)
@@ -65,6 +65,7 @@ class PopupWindow: NSWindow {
                 webView.load(URLRequest(url: requestUrl))
 
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+                    let mutedStr = muted ? "true" : "false"
                     let js = """
                     (function() {
                         var style = document.createElement('style');
@@ -98,7 +99,7 @@ class PopupWindow: NSWindow {
                         `;
                         document.head.appendChild(style);
                         var v = document.querySelector('video');
-                        if (v) { v.play(); v.muted = false; }
+                        if (v) { v.play(); v.muted = \(mutedStr); }
                     })();
                     """
                     self?.webView.evaluateJavaScript(js, completionHandler: nil)
@@ -154,10 +155,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     let spinDuration: TimeInterval = 3.0
     let spinInterval: TimeInterval = 0.1
     var demoMode: Bool = false
+    var isMuted: Bool = true
+    var isPaused: Bool = false
 
-    // Weights: probability out of 100
-    // Normal: ~21% total (2% jackpot + ~1.5% each gif)
-    // Demo:   ~57% total (5% jackpot + 4% each gif)
     struct PrizeWeight {
         let combo: String
         let normalWeight: Int
@@ -193,7 +193,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     let prizes: [Prize] = [
-        Prize(combo: "777", label: "7 7 7  →  JACKPOT! Rickroll", type: .youtubeShort),
+        Prize(combo: "777", label: "7 7 7  →  JACKPOT! 🎰", type: .youtubeShort),
         Prize(combo: "666", label: "6 6 6  →  Devil's Productivity", type: .gif("https://media.giphy.com/media/l0HlBO7eyXzSZkJri/giphy.gif")),
         Prize(combo: "067", label: "0 6 7  →  Why Was 6 Afraid of 7?", type: .gif("https://media.giphy.com/media/abUcC21XrTyAeAJKkd/giphy.gif")),
         Prize(combo: "420", label: "4 2 0  →  Chill Mode", type: .gif("https://media.giphy.com/media/ZBQhoZC0nqknSviPqT/giphy.gif")),
@@ -246,32 +246,21 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         FileManager.default.createFile(atPath: triggerPath, contents: nil)
 
         let fd = open(triggerPath, O_EVTONLY)
-        guard fd >= 0 else {
-            print("Could not open trigger file for watching")
-            return
-        }
+        guard fd >= 0 else { return }
 
         let source = DispatchSource.makeFileSystemObjectSource(
             fileDescriptor: fd,
             eventMask: [.write, .rename, .attrib],
             queue: .main
         )
-
-        source.setEventHandler { [weak self] in
-            print("File trigger detected")
-            self?.startSpin()
-        }
-
-        source.setCancelHandler {
-            close(fd)
-        }
-
+        source.setEventHandler { [weak self] in self?.startSpin() }
+        source.setCancelHandler { close(fd) }
         source.resume()
         fileWatchSource = source
-        print("File watcher on /tmp/slot-spin-trigger")
     }
 
     func playTickSound() {
+        guard !isMuted else { return }
         tickPlayer?.currentTime = 0
         tickPlayer?.play()
     }
@@ -280,9 +269,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         guard let button = statusItem.button else { return }
         let attributed = NSAttributedString(
             string: text,
-            attributes: [
-                .font: NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .medium)
-            ]
+            attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .medium)]
         )
         button.attributedTitle = attributed
     }
@@ -295,33 +282,21 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             print("Failed to create listener: \(error)")
             return
         }
-
         listener?.newConnectionHandler = { [weak self] connection in
-            print("New connection")
             connection.start(queue: .main)
             self?.receiveLoop(connection: connection)
         }
-
         listener?.start(queue: .main)
-        print("TCP server on port 7778")
     }
 
     func receiveLoop(connection: NWConnection) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, isComplete, error in
             if let data = data, !data.isEmpty {
-                if let text = String(data: data, encoding: .utf8) {
-                    print("Received: \(text)")
-                    if text.contains("prompt_sent") {
-                        DispatchQueue.main.async {
-                            self?.startSpin()
-                        }
-                    }
+                if let text = String(data: data, encoding: .utf8), text.contains("prompt_sent") {
+                    DispatchQueue.main.async { self?.startSpin() }
                 }
             }
-            if isComplete || error != nil {
-                connection.cancel()
-                return
-            }
+            if isComplete || error != nil { connection.cancel(); return }
             self?.receiveLoop(connection: connection)
         }
     }
@@ -350,7 +325,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         menu.addItem(NSMenuItem.separator())
-        menu.addItem(NSMenuItem(title: "Spin! (test)", action: #selector(startSpin), keyEquivalent: ""))
+
+        let pauseTitle = isPaused ? "▶  Resume" : "⏸  Pause"
+        menu.addItem(NSMenuItem(title: pauseTitle, action: #selector(togglePause), keyEquivalent: ""))
 
         let testMenu = NSMenu()
         for prize in prizes {
@@ -362,23 +339,46 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         testItem.submenu = testMenu
         menu.addItem(testItem)
 
-        menu.addItem(NSMenuItem.separator())
-        let demoItem = NSMenuItem(title: "Demo Mode (50% wins)", action: #selector(toggleDemo(_:)), keyEquivalent: "d")
+        // Settings submenu
+        let settingsMenu = NSMenu()
+
+        let muteItem = NSMenuItem(title: "Mute Sound", action: #selector(toggleMute(_:)), keyEquivalent: "")
+        muteItem.state = isMuted ? .on : .off
+        settingsMenu.addItem(muteItem)
+
+        let demoItem = NSMenuItem(title: "Demo Mode (50% wins)", action: #selector(toggleDemo(_:)), keyEquivalent: "")
         demoItem.state = demoMode ? .on : .off
-        menu.addItem(demoItem)
+        settingsMenu.addItem(demoItem)
+
+        let settingsItem = NSMenuItem(title: "⚙️  Settings", action: nil, keyEquivalent: "")
+        settingsItem.submenu = settingsMenu
+        menu.addItem(settingsItem)
+
         menu.addItem(NSMenuItem.separator())
         menu.addItem(NSMenuItem(title: "Quit", action: #selector(quit), keyEquivalent: "q"))
 
         statusItem.menu = menu
         statusItem.button?.performClick(nil)
-        DispatchQueue.main.async {
-            self.statusItem.menu = nil
+        DispatchQueue.main.async { self.statusItem.menu = nil }
+    }
+
+    @objc func togglePause() {
+        isPaused.toggle()
+        if isPaused {
+            spinTimer?.invalidate()
+            stopTimer?.invalidate()
+            setTitle("[ ⏸ ]")
+        } else {
+            setTitle("[ - - - ]")
         }
+    }
+
+    @objc func toggleMute(_ sender: NSMenuItem) {
+        isMuted.toggle()
     }
 
     @objc func toggleDemo(_ sender: NSMenuItem) {
         demoMode.toggle()
-        print("Demo mode: \(demoMode)")
     }
 
     @objc func testCombo(_ sender: NSMenuItem) {
@@ -389,6 +389,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func startSpin() {
+        guard !isPaused else { return }
         spinTimer?.invalidate()
         stopTimer?.invalidate()
 
@@ -417,10 +418,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         for pw in prizeWeights {
             let weight = demoMode ? pw.demoWeight : pw.normalWeight
             cumulative += weight
-            if roll <= cumulative {
-                winningCombo = pw.combo
-                break
-            }
+            if roll <= cumulative { winningCombo = pw.combo; break }
         }
 
         if let combo = winningCombo {
@@ -440,18 +438,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         let chars = Array(combo)
         setTitle("* \(chars[0]) \(chars[1]) \(chars[2]) *")
-
         AudioServicesPlaySystemSound(1025)
 
-        for win in popupWindows {
-            win.orderOut(nil)
-        }
+        for win in popupWindows { win.orderOut(nil) }
         popupWindows.removeAll()
 
         switch prize.type {
         case .youtubeShort:
             let shortUrl = youtubeShorts.randomElement()!
-            let win = PopupWindow(url: shortUrl, isVideo: true)
+            let win = PopupWindow(url: shortUrl, isVideo: true, muted: isMuted)
             win.orderFront(nil)
             popupWindows.append(win)
         case .gif(let gifUrl):
