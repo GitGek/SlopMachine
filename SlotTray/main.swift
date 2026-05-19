@@ -127,6 +127,61 @@ class PopupWindow: NSWindow {
         }
     }
 
+    convenience init(htmlContent: String) {
+        let closeBarHeight: CGFloat = 26
+        let contentSize = NSSize(width: 406, height: 450)
+        let totalSize = NSSize(width: contentSize.width, height: contentSize.height + closeBarHeight)
+
+        self.init(
+            contentRect: NSRect(origin: .zero, size: totalSize),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        self.isReleasedWhenClosed = false
+        self.level = .floating
+        self.isOpaque = false
+        self.backgroundColor = .clear
+        self.hasShadow = true
+        // no .nonactivatingPanel — keyboard events must reach the game
+
+        let container = NSView(frame: NSRect(origin: .zero, size: totalSize))
+        container.wantsLayer = true
+        container.layer?.cornerRadius = 20
+        container.layer?.masksToBounds = true
+        container.layer?.backgroundColor = NSColor.black.cgColor
+        self.contentView = container
+
+        let config = WKWebViewConfiguration()
+        let webFrame = NSRect(x: 0, y: closeBarHeight, width: contentSize.width, height: contentSize.height)
+        webView = WKWebView(frame: webFrame, configuration: config)
+        webView.autoresizingMask = [.width, .height]
+        webView.setValue(false, forKey: "drawsBackground")
+        container.addSubview(webView)
+
+        let closeBar = NSView(frame: NSRect(x: 0, y: 0, width: totalSize.width, height: closeBarHeight))
+        closeBar.wantsLayer = true
+        closeBar.layer?.backgroundColor = NSColor.black.cgColor
+        container.addSubview(closeBar)
+
+        let closeButton = NSButton(frame: NSRect(x: 0, y: 0, width: totalSize.width, height: closeBarHeight))
+        closeButton.title = "Close"
+        closeButton.bezelStyle = .inline
+        closeButton.isBordered = false
+        closeButton.font = NSFont.systemFont(ofSize: 12, weight: .medium)
+        closeButton.contentTintColor = .white
+        closeButton.target = self
+        closeButton.action = #selector(closeWindow)
+        closeBar.addSubview(closeButton)
+
+        webView.loadHTMLString(htmlContent, baseURL: nil)
+
+        let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 800, height: 600)
+        let x = screen.maxX - totalSize.width - 20
+        let y = screen.maxY - totalSize.height - 20
+        self.setFrameOrigin(NSPoint(x: x, y: y))
+    }
+
     @objc func closeWindow() {
         animateOut()
     }
@@ -179,6 +234,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         PrizeWeight(combo: "333", normalWeight: 1, demoWeight: 4),
         PrizeWeight(combo: "888", normalWeight: 1, demoWeight: 4),
         PrizeWeight(combo: "360", normalWeight: 1, demoWeight: 4),
+        PrizeWeight(combo: "555", normalWeight: 2, demoWeight: 5),
     ]
 
     struct Prize {
@@ -190,6 +246,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     enum PrizeType {
         case youtubeShort
         case gif(String)
+        case snake
     }
 
     let prizes: [Prize] = [
@@ -207,11 +264,187 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         Prize(combo: "333", label: "3 3 3  →  Half Evil", type: .gif("https://media.giphy.com/media/hqxYKGRA43R7WKTUNs/giphy.gif")),
         Prize(combo: "888", label: "8 8 8  →  Maximum Luck", type: .gif("https://media.giphy.com/media/LdOyjZ7io5Msw/giphy.gif")),
         Prize(combo: "360", label: "3 6 0  →  No Scope", type: .gif("https://media.giphy.com/media/qUlHlA7VTUxd6/giphy.gif")),
+        Prize(combo: "555", label: "5 5 5  →  Snake Attack 🐍", type: .snake),
     ]
 
     var youtubeShorts = [
         "https://www.youtube.com/shorts/dQw4w9WgXcQ",
     ]
+
+    static let snakeHTML = #"""
+    <!DOCTYPE html>
+    <html>
+    <head>
+    <meta charset="UTF-8">
+    <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+        background: #0d0d0d;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        height: 100vh;
+        font-family: 'Courier New', monospace;
+        color: #00ff41;
+        user-select: none;
+        overflow: hidden;
+    }
+    header {
+        font-size: 15px;
+        letter-spacing: 5px;
+        color: #00ff41;
+        text-shadow: 0 0 8px #00ff41;
+        margin-bottom: 5px;
+        font-weight: bold;
+    }
+    #hud {
+        font-size: 11px;
+        color: #444;
+        margin-bottom: 7px;
+        letter-spacing: 2px;
+        transition: color 0.15s;
+    }
+    #hud.flash { color: #00ff41; }
+    .wrap { position: relative; line-height: 0; }
+    canvas {
+        display: block;
+        border: 1px solid #1a3320;
+        box-shadow: 0 0 25px rgba(0,255,65,0.12);
+    }
+    #overlay {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        background: rgba(0,0,0,0.9);
+    }
+    #overlay.hidden { display: none; }
+    .gg {
+        font-size: 18px;
+        font-weight: bold;
+        color: #ff3333;
+        text-shadow: 0 0 12px #ff3333;
+        margin-bottom: 7px;
+        letter-spacing: 4px;
+    }
+    .msg { font-size: 12px; color: #666; margin-bottom: 18px; letter-spacing: 1px; }
+    button {
+        background: transparent;
+        border: 1px solid #00ff41;
+        color: #00ff41;
+        font-family: 'Courier New', monospace;
+        font-size: 11px;
+        padding: 6px 16px;
+        cursor: pointer;
+        letter-spacing: 3px;
+        transition: all 0.12s;
+    }
+    button:hover { background: #00ff41; color: #000; box-shadow: 0 0 10px #00ff41; }
+    footer { margin-top: 6px; font-size: 9px; color: #1e1e1e; letter-spacing: 1px; }
+    </style>
+    </head>
+    <body>
+    <header>🐍 PROMPT SNAKE</header>
+    <div id="hud">TOKENS: 0 &nbsp;|&nbsp; HI: 0</div>
+    <div class="wrap">
+        <canvas id="c" width="360" height="360"></canvas>
+        <div id="overlay">
+            <div class="gg" id="oTitle">SNAKE ATTACK</div>
+            <div class="msg" id="oMsg">arrow keys or wasd</div>
+            <button id="btn">[ START ]</button>
+        </div>
+    </div>
+    <footer>space to restart · wasd / arrows to move</footer>
+    <script>
+    const canvas = document.getElementById('c');
+    const ctx = canvas.getContext('2d');
+    const W = 360, CELL = 18, COLS = W / CELL;
+    let snake, dir, nextDir, food, score, hiScore = 0, loop;
+
+    function initGame() {
+        snake = [{x:10,y:10},{x:9,y:10},{x:8,y:10}];
+        dir = {x:1,y:0}; nextDir = {x:1,y:0};
+        score = 0; placeFood(); updateHUD(); draw();
+    }
+    function placeFood() {
+        do { food = {x:rand(COLS), y:rand(COLS)}; }
+        while (snake.some(s => s.x===food.x && s.y===food.y));
+    }
+    function rand(n) { return Math.floor(Math.random()*n); }
+    function updateHUD(flash) {
+        const el = document.getElementById('hud');
+        el.textContent = 'TOKENS: ' + score + '   HI: ' + hiScore;
+        if (flash) { el.classList.add('flash'); setTimeout(()=>el.classList.remove('flash'),200); }
+    }
+    function tick() {
+        dir = nextDir;
+        const head = {x:snake[0].x+dir.x, y:snake[0].y+dir.y};
+        if (head.x<0||head.x>=COLS||head.y<0||head.y>=COLS||
+            snake.some(s=>s.x===head.x&&s.y===head.y)) return gameOver();
+        snake.unshift(head);
+        if (head.x===food.x && head.y===food.y) {
+            score++; if (score>hiScore) hiScore=score;
+            updateHUD(true); placeFood();
+        } else { snake.pop(); }
+        draw();
+    }
+    function draw() {
+        ctx.fillStyle='#0d0d0d'; ctx.fillRect(0,0,W,W);
+        ctx.strokeStyle='#131313'; ctx.lineWidth=0.5;
+        for (let i=0;i<=COLS;i++) {
+            ctx.beginPath(); ctx.moveTo(i*CELL,0); ctx.lineTo(i*CELL,W); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(0,i*CELL); ctx.lineTo(W,i*CELL); ctx.stroke();
+        }
+        const fx=food.x*CELL, fy=food.y*CELL;
+        ctx.save(); ctx.shadowBlur=14; ctx.shadowColor='#ffe600';
+        ctx.fillStyle='#ffe600'; ctx.fillRect(fx+4,fy+4,CELL-8,CELL-8); ctx.restore();
+        ctx.fillStyle='#fff7a0'; ctx.fillRect(fx+5,fy+5,3,3);
+        for (let i=snake.length-1;i>=0;i--) {
+            const s=snake[i], t=i/snake.length;
+            const g=Math.floor(255*(1-t*0.65));
+            ctx.save();
+            if (i===0) { ctx.shadowBlur=10; ctx.shadowColor='#00ff41'; }
+            ctx.fillStyle=i===0?'#00ff41':`rgb(0,${g},${Math.floor(65*(1-t*0.8))})`;
+            ctx.fillRect(s.x*CELL+1,s.y*CELL+1,CELL-2,CELL-2); ctx.restore();
+            if (i===0) {
+                ctx.fillStyle='#000';
+                const ex=dir.x===1?CELL-5:dir.x===-1?2:4;
+                const ey1=dir.y===0?3:dir.y===1?CELL-5:2;
+                const ey2=dir.y===0?CELL-6:dir.y===1?CELL-5:2;
+                ctx.fillRect(s.x*CELL+ex,s.y*CELL+ey1,2,2);
+                if (dir.y===0) ctx.fillRect(s.x*CELL+ex,s.y*CELL+ey2,2,2);
+            }
+        }
+    }
+    function gameOver() {
+        clearInterval(loop); loop=null;
+        if (score>hiScore) hiScore=score; updateHUD();
+        document.getElementById('oTitle').textContent='GAME OVER';
+        document.getElementById('oMsg').textContent='tokens consumed: '+score;
+        document.getElementById('btn').textContent='[ PLAY AGAIN ]';
+        document.getElementById('overlay').classList.remove('hidden');
+    }
+    function startGame() {
+        document.getElementById('overlay').classList.add('hidden');
+        initGame(); clearInterval(loop);
+        loop = setInterval(tick, 110);
+    }
+    document.getElementById('btn').addEventListener('click', startGame);
+    document.addEventListener('keydown', e => {
+        const map={ArrowUp:{x:0,y:-1},ArrowDown:{x:0,y:1},ArrowLeft:{x:-1,y:0},ArrowRight:{x:1,y:0},
+                   w:{x:0,y:-1},s:{x:0,y:1},a:{x:-1,y:0},d:{x:1,y:0}};
+        const d=map[e.key];
+        if (d && !(d.x===-dir.x&&d.y===-dir.y)) { nextDir=d; e.preventDefault(); }
+        if ((e.key===' '||e.key==='Enter')&&!loop) startGame();
+    });
+    initGame();
+    </script>
+    </body>
+    </html>
+    """#
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: 80)
@@ -458,6 +691,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             let win = PopupWindow(url: gifUrl, autoDismiss: 4)
             win.orderFront(nil)
             popupWindows.append(win)
+        case .snake:
+            let win = PopupWindow(htmlContent: AppDelegate.snakeHTML)
+            popupWindows.append(win)
+            NSApp.activate(ignoringOtherApps: true)
+            win.makeKeyAndOrderFront(nil)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak win] in
+                win?.makeFirstResponder(win?.webView)
+            }
         }
     }
 

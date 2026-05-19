@@ -13,7 +13,7 @@ A macOS menu bar app that turns your AI prompting habit into a slot machine. Eve
 1. You send a prompt to any AI chat
 2. The Chrome extension detects it and triggers the tray app
 3. The menu bar spins: `[ 4 2 7 ]`
-4. Hit a lucky combo → you get a prize (meme GIF or rickroll)
+4. Hit a lucky combo → you get a prize (meme GIF, rickroll, or a playable game)
 
 ---
 
@@ -35,6 +35,7 @@ A macOS menu bar app that turns your AI prompting habit into a slot machine. Eve
 | 3 3 3 | 😇 Half Evil |
 | 8 8 8 | 💰 Maximum Luck |
 | 3 6 0 | 🎯 No Scope |
+| 5 5 5 | 🐍 Snake Attack |
 
 Win odds: ~21% per prompt in normal mode. Enable **Demo Mode** (right-click → Demo Mode) for ~57% win rate — useful for recording demos.
 
