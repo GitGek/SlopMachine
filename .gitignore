@@ -1,0 +1,5 @@
+node_modules/
+SlotTray/SlotTray
+*.o
+*.d
+.DS_Store
